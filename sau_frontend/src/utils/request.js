@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { getApiToken } from '@/utils/token'
 
 // 创建axios实例
 const request = axios.create({
@@ -12,8 +13,8 @@ const request = axios.create({
 // 请求拦截器
 request.interceptors.request.use(
   (config) => {
-    // 可以在这里添加token等认证信息
-    const token = localStorage.getItem('token')
+    // 后端 API_TOKEN（conf.py）。未配置时为空串，后端也不会校验。
+    const token = getApiToken()
     if (token) {
       config.headers.Authorization = `Bearer ${token}`
     }

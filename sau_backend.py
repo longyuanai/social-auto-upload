@@ -1,5 +1,7 @@
 import asyncio
+import ipaddress
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -17,8 +19,49 @@ from myUtils.postVideo import post_video_tencent, post_video_DouYin, post_video_
 active_queues = {}
 app = Flask(__name__)
 
-#允许所有来源跨域访问
-CORS(app)
+# 这些配置项是后加的，老用户的 conf.py 里没有，用 getattr 取默认值以保持兼容。
+import conf as _conf
+
+SERVER_HOST = getattr(_conf, "SERVER_HOST", "127.0.0.1")
+SERVER_PORT = int(getattr(_conf, "SERVER_PORT", 5409))
+API_TOKEN = (getattr(_conf, "API_TOKEN", "") or "").strip()
+CORS_ORIGINS = getattr(_conf, "CORS_ORIGINS", [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5409",
+    "http://127.0.0.1:5409",
+])
+
+# 只允许白名单来源跨域。原先是 CORS(app)，即 Access-Control-Allow-Origin: *，
+# 而所有接口都不需要凭据，等于任何网页都能读 /getAccounts 再把
+# /downloadCookie 里的登录态整个下载走。
+CORS(app, origins=CORS_ORIGINS, supports_credentials=True)
+
+# 不需要令牌的端点（纯静态资源）
+PUBLIC_ENDPOINTS = {"index", "custom_static", "favicon", "vite_svg", "static"}
+
+
+def _request_token():
+    """按 Authorization 头 -> X-API-Token 头 -> ?token= 的顺序取令牌。
+
+    EventSource 和 <img src> 没法带自定义头，所以必须保留查询参数这条路。
+    """
+    header = request.headers.get("Authorization", "")
+    if header.startswith("Bearer "):
+        return header[len("Bearer "):].strip()
+    return (request.headers.get("X-API-Token") or request.args.get("token") or "").strip()
+
+
+@app.before_request
+def require_token():
+    if not API_TOKEN:
+        # 未配置令牌：仅回环地址可用，见文件末尾的启动校验
+        return None
+    if request.method == "OPTIONS" or request.endpoint in PUBLIC_ENDPOINTS:
+        return None
+    if secrets.compare_digest(_request_token(), API_TOKEN):
+        return None
+    return jsonify({"code": 401, "msg": "未授权：缺少或错误的访问令牌", "data": None}), 401
 
 # 限制上传文件大小为160MB
 app.config['MAX_CONTENT_LENGTH'] = 160 * 1024 * 1024
@@ -286,11 +329,18 @@ async def getValidAccounts():
                             "data": rows_list
                         }),200
 
-@app.route('/deleteFile', methods=['GET'])
-def delete_file():
-    file_id = request.args.get('id')
+def _requested_id():
+    """从 JSON body / 表单 / 查询串里取 id，统一返回字符串。"""
+    payload = request.get_json(silent=True) or {}
+    raw = payload.get("id", request.form.get("id", request.args.get("id")))
+    return "" if raw is None else str(raw).strip()
 
-    if not file_id or not file_id.isdigit():
+
+@app.route('/deleteFile', methods=['POST'])
+def delete_file():
+    file_id = _requested_id()
+
+    if not file_id.isdigit():
         return jsonify({
             "code": 400,
             "msg": "Invalid or missing file ID",
@@ -348,11 +398,11 @@ def delete_file():
             "data": None
         }), 500
 
-@app.route('/deleteAccount', methods=['GET'])
+@app.route('/deleteAccount', methods=['POST'])
 def delete_account():
-    account_id = request.args.get('id')
+    account_id = _requested_id()
 
-    if not account_id or not account_id.isdigit():
+    if not account_id.isdigit():
         return jsonify({
             "code": 400,
             "msg": "Invalid or missing account ID",
@@ -750,5 +800,26 @@ def sse_stream(status_queue):
             # 避免 CPU 占满
             time.sleep(0.1)
 
+def _is_loopback(host):
+    if host in ("localhost", ""):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 if __name__ == '__main__':
-    app.run(host='0.0.0.0' ,port=5409)
+    if not _is_loopback(SERVER_HOST) and not API_TOKEN:
+        raise SystemExit(
+            "\n拒绝启动：SERVER_HOST 被设为 {!r}（非回环地址）但 API_TOKEN 为空。\n"
+            "后端没有用户体系，这样任何能连到本机的人都可以通过 /getAccounts + /downloadCookie\n"
+            "把你所有平台的登录 cookie 下载走。\n\n"
+            "请在 conf.py 里设置：\n"
+            '    API_TOKEN = "<令牌>"   # python -c "import secrets; print(secrets.token_urlsafe(32))"\n'
+            "或把 SERVER_HOST 改回 \"127.0.0.1\"。\n".format(SERVER_HOST)
+        )
+
+    if not API_TOKEN:
+        print("提示：未设置 API_TOKEN，仅监听 {}:{}（回环地址）。".format(SERVER_HOST, SERVER_PORT))
+    app.run(host=SERVER_HOST, port=SERVER_PORT)

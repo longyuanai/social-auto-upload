@@ -22,8 +22,8 @@ export const accountApi = {
     return http.post('/updateUserinfo', data)
   },
 
-  // 删除账号
+  // 删除账号（POST：GET 可被 <img src> 触发，构成 CSRF）
   deleteAccount(id) {
-    return http.get(`/deleteAccount?id=${id}`)
+    return http.post('/deleteAccount', { id })
   }
 }
