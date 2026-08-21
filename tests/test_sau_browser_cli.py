@@ -208,24 +208,61 @@ class BrowserCliDispatchTests(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_dispatch_douyin_upload_note_uses_new_request_fields(self):
-        args = Namespace(
-            platform="douyin",
-            action="upload-note",
-            account="creator",
-            images=[Path("1.png")],
-            title="图文标题",
-            note="图文正文",
-            tags="测试,图文",
-            schedule=0,
-            debug=False,
-            headless=True,
-        )
-        with patch("sau_cli.upload_note", new=AsyncMock()) as mock_upload:
-            asyncio.run(sau_cli.dispatch(args))
+        # 用真实 parser 生成 Namespace，而不是手搓：dispatch 会读 args.notef 和
+        # args.bgm，手搓的 Namespace 漏了这两个字段，新增一个 flag 就会漏一次。
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "1.png"
+            image.write_bytes(b"")
+            args = sau_cli.build_parser().parse_args(
+                [
+                    "douyin",
+                    "upload-note",
+                    "--account",
+                    "creator",
+                    "--images",
+                    str(image),
+                    "--title",
+                    "图文标题",
+                    "--note",
+                    "图文正文",
+                    "--tags",
+                    "测试,图文",
+                ]
+            )
+            with patch("sau_cli.upload_note", new=AsyncMock()) as mock_upload:
+                asyncio.run(sau_cli.dispatch(args))
 
         request = mock_upload.await_args.args[0]
         self.assertEqual(request.title, "图文标题")
         self.assertEqual(request.note, "图文正文")
+
+    def test_dispatch_douyin_upload_note_reads_note_from_file(self):
+        """--notef 指定的文件内容应覆盖 --note。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "1.png"
+            image.write_bytes(b"")
+            note_file = Path(tmp) / "note.md"
+            note_file.write_text("来自文件的正文", encoding="utf-8")
+            args = sau_cli.build_parser().parse_args(
+                [
+                    "douyin",
+                    "upload-note",
+                    "--account",
+                    "creator",
+                    "--images",
+                    str(image),
+                    "--title",
+                    "图文标题",
+                    "--note",
+                    "会被覆盖",
+                    "--notef",
+                    str(note_file),
+                ]
+            )
+            with patch("sau_cli.upload_note", new=AsyncMock()) as mock_upload:
+                asyncio.run(sau_cli.dispatch(args))
+
+        self.assertEqual(mock_upload.await_args.args[0].note, "来自文件的正文")
 
     def test_dispatch_douyin_upload_video_uses_dual_thumbnail_request_fields(self):
         args = Namespace(
