@@ -86,3 +86,26 @@ class MediaDownloadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BatchEndpointRobustnessTests(unittest.TestCase):
+    """回归：/postVideoBatch 原先没有 try/except 也没有 case _ 兜底。"""
+
+    def test_unsupported_type_returns_400_json(self):
+        payload = dict(PAYLOAD, type=99)
+        with sau_backend.app.test_client() as client:
+            resp = client.post("/postVideoBatch", json=[payload])
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("不支持的平台类型", resp.get_json()["msg"])
+
+    def test_upload_failure_returns_500_json_not_html(self):
+        with patch("sau_backend.post_video_DouYin", side_effect=RuntimeError("上传失败")):
+            with sau_backend.app.test_client() as client:
+                resp = client.post("/postVideoBatch", json=[PAYLOAD])
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(resp.headers["Content-Type"].split(";")[0], "application/json")
+        self.assertIn("上传失败", resp.get_json()["msg"])
+
+    def test_empty_list_is_rejected(self):
+        with sau_backend.app.test_client() as client:
+            self.assertEqual(client.post("/postVideoBatch", json=[]).status_code, 400)

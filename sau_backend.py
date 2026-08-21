@@ -281,9 +281,10 @@ def get_all_files():
                 "data": data
             }), 200
     except Exception as e:
+        print(f"获取文件列表时出错: {e}")
         return jsonify({
             "code": 500,
-            "msg": str("get file failed!"),
+            "msg": "get file failed!",
             "data": None
         }), 500
 
@@ -319,6 +320,20 @@ def getAccounts():
         }), 500
 
 
+# 每个 cookie 校验都要真起一个浏览器，并发太高会吃满内存，这里限流。
+COOKIE_CHECK_CONCURRENCY = 4
+
+
+async def _check_cookie_guarded(semaphore, account_type, file_path):
+    """校验单个 cookie；异常一律视为失效，避免一个账号拖垮整个列表。"""
+    async with semaphore:
+        try:
+            return await check_cookie(account_type, file_path)
+        except Exception as e:
+            print(f"校验 cookie 失败({file_path}): {e}")
+            return False
+
+
 @app.route("/getValidAccounts",methods=['GET'])
 async def getValidAccounts():
     with db_connection() as conn:
@@ -330,8 +345,14 @@ async def getValidAccounts():
         print("\n📋 当前数据表内容：")
         for row in rows:
             print(row)
-        for row in rows_list:
-            flag = await check_cookie(row[1],row[2])
+
+        # 原先是逐个 await，每个最长等 5 秒，10 个账号就要卡 50 秒。
+        semaphore = asyncio.Semaphore(COOKIE_CHECK_CONCURRENCY)
+        flags = await asyncio.gather(
+            *(_check_cookie_guarded(semaphore, row[1], row[2]) for row in rows_list)
+        )
+
+        for row, flag in zip(rows_list, flags):
             if not flag:
                 row[4] = 0
                 cursor.execute('''
@@ -339,9 +360,9 @@ async def getValidAccounts():
                 SET status = ? 
                 WHERE id = ?
                 ''', (0,row[0]))
-                conn.commit()
                 print("✅ 用户状态已更新")
-        for row in rows:
+        conn.commit()
+        for row in rows_list:
             print(row)
         return jsonify(
                         {
@@ -413,9 +434,10 @@ def delete_file():
         }), 200
 
     except Exception as e:
+        print(f"删除文件时出错: {e}")
         return jsonify({
             "code": 500,
-            "msg": str("delete failed!"),
+            "msg": "delete failed!",
             "data": None
         }), 500
 
@@ -569,11 +591,13 @@ def postVideo():
             case _:
                 return jsonify({"code": 400, "msg": f"不支持的平台类型: {type}", "data": None}), 400
 
-        # 返回响应给客户端
+        # 注意：上传是在当前请求线程里同步跑完的，走到这里说明已经发布结束，
+        # 而不是"已提交待处理"。长视频会让这个请求持续数分钟，反向代理需要
+        # 相应调大超时。
         return jsonify(
             {
                 "code": 200,
-                "msg": "发布任务已提交",
+                "msg": "发布完成",
                 "data": None
             }), 200
     except Exception as e:
@@ -616,9 +640,10 @@ def updateUserinfo():
         }), 200
 
     except Exception as e:
+        print(f"更新账号信息时出错: {e}")
         return jsonify({
             "code": 500,
-            "msg": str("update failed!"),
+            "msg": "update failed!",
             "data": None
         }), 500
 
@@ -628,47 +653,64 @@ def postVideoBatch():
 
     if not isinstance(data_list, list):
         return jsonify({"code": 400, "msg": "Expected a JSON array", "data": None}), 400
-    for data in data_list:
-        # 从JSON数据中提取fileList和accountList
-        file_list = data.get('fileList', [])
-        account_list = data.get('accountList', [])
-        type = data.get('type')
-        title = data.get('title')
-        tags = data.get('tags')
-        category = data.get('category')
-        enableTimer = data.get('enableTimer')
-        if category == 0:
-            category = None
-        productLink = data.get('productLink', '')
-        productTitle = data.get('productTitle', '')
-        thumbnail_path = data.get('thumbnail', '')
-        is_draft = data.get('isDraft', False)
+    if not data_list:
+        return jsonify({"code": 400, "msg": "发布列表不能为空", "data": None}), 400
+    try:
+        for index, data in enumerate(data_list):
+            # 从JSON数据中提取fileList和accountList
+            file_list = data.get('fileList', [])
+            account_list = data.get('accountList', [])
+            type = data.get('type')
+            title = data.get('title')
+            tags = data.get('tags')
+            category = data.get('category')
+            enableTimer = data.get('enableTimer')
+            if category == 0:
+                category = None
+            productLink = data.get('productLink', '')
+            productTitle = data.get('productTitle', '')
+            thumbnail_path = data.get('thumbnail', '')
+            is_draft = data.get('isDraft', False)
 
-        videos_per_day = data.get('videosPerDay')
-        daily_times = data.get('dailyTimes')
-        start_days = data.get('startDays')
-        # 打印获取到的数据（仅作为示例）
-        print("File List:", file_list)
-        print("Account List:", account_list)
-        match type:
-            case 1:
-                post_video_xhs(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
-                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days)
-            case 2:
-                post_video_tencent(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
-                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days, is_draft=is_draft)
-            case 3:
-                post_video_DouYin(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
-                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days,
-                    thumbnail_path=thumbnail_path, productLink=productLink, productTitle=productTitle)
-            case 4:
-                post_video_ks(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
-                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days)
-    # 返回响应给客户端
+            videos_per_day = data.get('videosPerDay')
+            daily_times = data.get('dailyTimes')
+            start_days = data.get('startDays')
+            # 打印获取到的数据（仅作为示例）
+            print("File List:", file_list)
+            print("Account List:", account_list)
+            match type:
+                case 1:
+                    post_video_xhs(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                        videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days)
+                case 2:
+                    post_video_tencent(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                        videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days, is_draft=is_draft)
+                case 3:
+                    post_video_DouYin(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                        videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days,
+                        thumbnail_path=thumbnail_path, productLink=productLink, productTitle=productTitle)
+                case 4:
+                    post_video_ks(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                        videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days)
+                case _:
+                    return jsonify({
+                        "code": 400,
+                        "msg": f"第 {index + 1} 条：不支持的平台类型: {type}",
+                        "data": None
+                    }), 400
+    except Exception as e:
+        print(f"批量发布视频时出错: {e}")
+        return jsonify({
+            "code": 500,
+            "msg": f"发布失败: {e}",
+            "data": None
+        }), 500
+
+    # 与 /postVideo 一致：上传是同步跑完的，走到这里说明全部发布结束
     return jsonify(
         {
             "code": 200,
-            "msg": None,
+            "msg": "发布完成",
             "data": None
         }), 200
 

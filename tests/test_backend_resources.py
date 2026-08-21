@@ -2,7 +2,7 @@
 import sqlite3
 import unittest
 from queue import Queue
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import sau_backend
 
@@ -87,3 +87,64 @@ class DbConnectionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValidAccountsConcurrencyTests(unittest.TestCase):
+    """回归：cookie 校验原先是逐个 await，10 个账号要串行等 50 秒。"""
+
+    def _rows(self, n):
+        return [(i, 3, f"c{i}.json", f"user{i}", 1) for i in range(1, n + 1)]
+
+    def test_checks_run_concurrently(self):
+        import asyncio
+
+        rows = self._rows(8)
+        in_flight = 0
+        peak = 0
+
+        async def fake_check(account_type, file_path):
+            nonlocal in_flight, peak
+            in_flight += 1
+            peak = max(peak, in_flight)
+            await asyncio.sleep(0.02)
+            in_flight -= 1
+            return True
+
+        conn = MagicMock()
+        cursor = MagicMock()
+        cursor.fetchall.return_value = rows
+        conn.cursor.return_value = cursor
+
+        with patch.object(sau_backend, "check_cookie", new=fake_check):
+            with patch.object(sau_backend, "db_connection") as db:
+                db.return_value.__enter__.return_value = conn
+                with sau_backend.app.test_client() as client:
+                    resp = client.get("/getValidAccounts")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertGreater(peak, 1, "cookie 校验仍然是串行的")
+        self.assertLessEqual(peak, sau_backend.COOKIE_CHECK_CONCURRENCY, "并发未受限流约束")
+
+    def test_one_failing_account_does_not_break_the_list(self):
+        """单个账号校验抛异常不应让整个接口 500。"""
+        rows = self._rows(3)
+
+        async def fake_check(account_type, file_path):
+            if file_path == "c2.json":
+                raise RuntimeError("browser crashed")
+            return True
+
+        conn = MagicMock()
+        cursor = MagicMock()
+        cursor.fetchall.return_value = rows
+        conn.cursor.return_value = cursor
+
+        with patch.object(sau_backend, "check_cookie", new=fake_check):
+            with patch.object(sau_backend, "db_connection") as db:
+                db.return_value.__enter__.return_value = conn
+                with sau_backend.app.test_client() as client:
+                    resp = client.get("/getValidAccounts")
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.get_json()["data"]
+        self.assertEqual([r[4] for r in data], [1, 0, 1])
