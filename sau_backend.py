@@ -73,6 +73,19 @@ def upload_file():
     except Exception as e:
         return jsonify({"code":500,"msg": str(e),"data":None}), 500
 
+def resolve_media_file(filename):
+    """把用户传入的文件名解析到 videoFile 目录内。
+
+    只做字符串黑名单（'..'、前导 '/'）挡不住绝对路径、Windows 反斜杠和软链接，
+    这里统一改成 resolve() 之后校验是否仍在 videoFile 之内。
+    """
+    base = Path(BASE_DIR / "videoFile").resolve()
+    target = (base / filename).resolve()
+    if not target.is_relative_to(base):
+        raise ValueError("非法文件路径")
+    return target
+
+
 @app.route('/getFile', methods=['GET'])
 def get_file():
     # 获取 filename 参数
@@ -81,15 +94,30 @@ def get_file():
     if not filename:
         return jsonify({"code": 400, "msg": "filename is required", "data": None}), 400
 
-    # 防止路径穿越攻击
-    if '..' in filename or filename.startswith('/'):
+    try:
+        target = resolve_media_file(filename)
+    except ValueError:
         return jsonify({"code": 400, "msg": "Invalid filename", "data": None}), 400
 
-    # 拼接完整路径
-    file_path = str(Path(BASE_DIR / "videoFile"))
+    if not target.is_file():
+        return jsonify({"code": 404, "msg": "File not found", "data": None}), 404
 
     # 返回文件
-    return send_from_directory(file_path,filename)
+    return send_from_directory(str(target.parent), target.name)
+
+
+@app.route('/download/<path:filename>', methods=['GET'])
+def download_file(filename):
+    """下载素材。前端 material.js 的 downloadMaterial 一直指向这个地址，之前后端没实现，点了就是 404。"""
+    try:
+        target = resolve_media_file(filename)
+    except ValueError:
+        return jsonify({"code": 400, "msg": "Invalid filename", "data": None}), 400
+
+    if not target.is_file():
+        return jsonify({"code": 404, "msg": "File not found", "data": None}), 404
+
+    return send_from_directory(str(target.parent), target.name, as_attachment=True)
 
 
 @app.route('/uploadSave', methods=['POST'])
@@ -449,17 +477,18 @@ def postVideo():
     try:
         match type:
             case 1:
-                post_video_xhs(title, file_list, tags, account_list, category, enableTimer, videos_per_day, daily_times,
-                                   start_days)
+                post_video_xhs(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days)
             case 2:
-                post_video_tencent(title, file_list, tags, account_list, category, enableTimer, videos_per_day, daily_times,
-                                   start_days, is_draft)
+                post_video_tencent(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days, is_draft=is_draft)
             case 3:
-                post_video_DouYin(title, file_list, tags, account_list, category, enableTimer, videos_per_day, daily_times,
-                          start_days, thumbnail_path, productLink, productTitle)
+                post_video_DouYin(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days,
+                    thumbnail_path=thumbnail_path, productLink=productLink, productTitle=productTitle)
             case 4:
-                post_video_ks(title, file_list, tags, account_list, category, enableTimer, videos_per_day, daily_times,
-                          start_days)
+                post_video_ks(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days)
             case _:
                 return jsonify({"code": 400, "msg": f"不支持的平台类型: {type}", "data": None}), 400
 
@@ -535,6 +564,7 @@ def postVideoBatch():
             category = None
         productLink = data.get('productLink', '')
         productTitle = data.get('productTitle', '')
+        thumbnail_path = data.get('thumbnail', '')
         is_draft = data.get('isDraft', False)
 
         videos_per_day = data.get('videosPerDay')
@@ -545,17 +575,18 @@ def postVideoBatch():
         print("Account List:", account_list)
         match type:
             case 1:
-                post_video_xhs(title, file_list, tags, account_list, category, enableTimer, videos_per_day, daily_times,
-                               start_days)
+                post_video_xhs(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days)
             case 2:
-                post_video_tencent(title, file_list, tags, account_list, category, enableTimer, videos_per_day, daily_times,
-                                   start_days, is_draft)
+                post_video_tencent(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days, is_draft=is_draft)
             case 3:
-                post_video_DouYin(title, file_list, tags, account_list, category, enableTimer, videos_per_day, daily_times,
-                          start_days, productLink, productTitle)
+                post_video_DouYin(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days,
+                    thumbnail_path=thumbnail_path, productLink=productLink, productTitle=productTitle)
             case 4:
-                post_video_ks(title, file_list, tags, account_list, category, enableTimer, videos_per_day, daily_times,
-                          start_days)
+                post_video_ks(title, file_list, tags=tags, account_file=account_list, category=category, enableTimer=enableTimer,
+                    videos_per_day=videos_per_day, daily_times=daily_times, start_days=start_days)
     # 返回响应给客户端
     return jsonify(
         {
