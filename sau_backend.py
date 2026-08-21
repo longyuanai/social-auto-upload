@@ -4,10 +4,10 @@ import os
 import secrets
 import sqlite3
 import threading
-import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 from flask_cors import CORS
 from myUtils.auth import check_cookie
 from flask import Flask, request, jsonify, Response, render_template, send_from_directory
@@ -65,6 +65,26 @@ def require_token():
 
 # 限制上传文件大小为160MB
 app.config['MAX_CONTENT_LENGTH'] = 160 * 1024 * 1024
+
+
+DB_PATH = Path(BASE_DIR / "db" / "database.db")
+
+
+@contextmanager
+def db_connection():
+    """带连接关闭的 sqlite 上下文。
+
+    sqlite3 的 `with conn` 只负责提交/回滚事务，并不关闭连接。原先 8 处
+    直接写 `with sqlite3.connect(...)`，每个请求都会漏一个连接，长跑会把
+    文件描述符耗光。
+    """
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
 
 # 获取当前目录（假设 index.html 和 assets 在这里）
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -201,7 +221,7 @@ def upload_save():
         # 保存文件
         file.save(filepath)
 
-        with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
+        with db_connection() as conn:
             cursor = conn.cursor()
             cursor.execute('''
                                 INSERT INTO file_records (filename, filesize, file_path)
@@ -231,7 +251,7 @@ def upload_save():
 def get_all_files():
     try:
         # 使用 with 自动管理数据库连接
-        with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
+        with db_connection() as conn:
             conn.row_factory = sqlite3.Row  # 允许通过列名访问结果
             cursor = conn.cursor()
 
@@ -271,7 +291,7 @@ def get_all_files():
 def getAccounts():
     """快速获取所有账号信息，不进行cookie验证"""
     try:
-        with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
+        with db_connection() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute('''
@@ -300,7 +320,7 @@ def getAccounts():
 
 @app.route("/getValidAccounts",methods=['GET'])
 async def getValidAccounts():
-    with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
+    with db_connection() as conn:
         cursor = conn.cursor()
         cursor.execute('''
         SELECT * FROM user_info''')
@@ -349,7 +369,7 @@ def delete_file():
 
     try:
         # 获取数据库连接
-        with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
+        with db_connection() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
 
@@ -413,7 +433,7 @@ def delete_account():
 
     try:
         # 获取数据库连接
-        with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
+        with db_connection() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
 
@@ -459,6 +479,9 @@ def delete_account():
 
 
 # SSE 登录接口
+SUPPORTED_LOGIN_TYPES = {'1', '2', '3', '4'}
+
+
 @app.route('/login')
 def login():
     # 1 小红书 2 视频号 3 抖音 4 快手
@@ -466,17 +489,20 @@ def login():
     # 账号名
     id = request.args.get('id')
 
+    # 原先不校验：传个 5 进来线程会直接退出，而 SSE 流永远不结束，前端一直转圈。
+    if type not in SUPPORTED_LOGIN_TYPES:
+        return jsonify({"code": 400, "msg": f"不支持的平台类型: {type}", "data": None}), 400
+    if not id:
+        return jsonify({"code": 400, "msg": "账号名不能为空", "data": None}), 400
+
     # 模拟一个用于异步通信的队列
     status_queue = Queue()
     active_queues[id] = status_queue
 
-    def on_close():
-        print(f"清理队列: {id}")
-        del active_queues[id]
     # 启动异步任务线程
     thread = threading.Thread(target=run_async_function, args=(type,id,status_queue), daemon=True)
     thread.start()
-    response = Response(sse_stream(status_queue,), mimetype='text/event-stream')
+    response = Response(sse_stream(id, status_queue), mimetype='text/event-stream')
     response.headers['Cache-Control'] = 'no-cache'
     response.headers['X-Accel-Buffering'] = 'no'  # 关键：禁用 Nginx 缓冲
     response.headers['Content-Type'] = 'text/event-stream'
@@ -569,7 +595,7 @@ def updateUserinfo():
     userName = data.get('userName')
     try:
         # 获取数据库连接
-        with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
+        with db_connection() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
 
@@ -683,7 +709,7 @@ def upload_cookie():
             }), 400
 
         # 从数据库获取账号的文件路径
-        with sqlite3.connect(Path(BASE_DIR / "db" / "database.db")) as conn:
+        with db_connection() as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute('SELECT filePath FROM user_info WHERE id = ?', (account_id,))
@@ -791,14 +817,35 @@ def run_async_function(type,id,status_queue):
             loop.close()
 
 # SSE 流生成器函数
-def sse_stream(status_queue):
-    while True:
-        if not status_queue.empty():
-            msg = status_queue.get()
+# 登录线程结束时会推 "200"（成功）或 "500"（失败），见 myUtils/login.py
+SSE_TERMINAL_MESSAGES = {"200", "500"}
+SSE_POLL_INTERVAL = 0.5
+
+
+def sse_stream(account_id, status_queue):
+    """把登录线程的状态推给前端。
+
+    两处历史问题：
+    1. 原来是 `while True` + `time.sleep(0.1)` 忙等轮询，且没有任何退出条件，
+       登录结束或客户端断开后生成器仍然常驻；
+    2. login() 里定义的 on_close() 从未被注册调用，active_queues 只增不减。
+    改成阻塞式 get + 收到终态后收尾，并在 finally 里摘掉队列（客户端断开时
+    Flask 会关闭生成器，同样会走到 finally）。
+    """
+    try:
+        while True:
+            try:
+                msg = status_queue.get(timeout=SSE_POLL_INTERVAL)
+            except Empty:
+                # 注释行既是心跳，也让断开的连接有机会抛出而结束生成器
+                yield ": keep-alive\n\n"
+                continue
             yield f"data: {msg}\n\n"
-        else:
-            # 避免 CPU 占满
-            time.sleep(0.1)
+            if str(msg) in SSE_TERMINAL_MESSAGES:
+                break
+    finally:
+        active_queues.pop(account_id, None)
+        print(f"清理队列: {account_id}")
 
 def _is_loopback(host):
     if host in ("localhost", ""):
