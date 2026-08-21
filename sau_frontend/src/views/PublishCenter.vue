@@ -498,10 +498,10 @@ import { useAccountStore } from '@/stores/account'
 import { useAppStore } from '@/stores/app'
 import { materialApi } from '@/api/material'
 import { http } from '@/utils/request'
-import { getApiToken } from '@/utils/token'
+import { API_BASE_URL, getApiToken } from '@/utils/api'
 
 // API base URL
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5409'
+const apiBaseUrl = API_BASE_URL
 
 // Authorization headers
 const authHeaders = computed(() => ({

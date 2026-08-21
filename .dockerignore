@@ -6,3 +6,12 @@ conf.py
 sau_frontend/dist
 sau_frontend/node_modules
 sau_frontend/package-lock.json
+
+# 本地运行产物：打进镜像等于把登录态和数据库一起分发出去
+cookiesFile
+videoFile
+db/database.db
+__pycache__
+*.pyc
+.venv
+tests

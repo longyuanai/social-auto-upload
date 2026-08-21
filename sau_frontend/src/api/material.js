@@ -1,7 +1,5 @@
 import { http } from '@/utils/request'
-import { withToken } from '@/utils/token'
-
-const apiBase = () => import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5409'
+import { API_BASE_URL, withToken } from '@/utils/api'
 
 // 素材管理API
 export const materialApi = {
@@ -23,11 +21,11 @@ export const materialApi = {
 
   // 下载素材（<a href> 带不了请求头，令牌走查询串）
   downloadMaterial: (filePath) => {
-    return withToken(`${apiBase()}/download/${encodeURIComponent(filePath)}`)
+    return withToken(`${API_BASE_URL}/download/${encodeURIComponent(filePath)}`)
   },
 
   // 获取素材预览URL（<img src> 同理）
   getMaterialPreviewUrl: (filename) => {
-    return withToken(`${apiBase()}/getFile?filename=${encodeURIComponent(filename)}`)
+    return withToken(`${API_BASE_URL}/getFile?filename=${encodeURIComponent(filename)}`)
   }
 }

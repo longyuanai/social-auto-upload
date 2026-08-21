@@ -11,11 +11,9 @@ RUN npm install
 ENV NODE_ENV=production
 ENV PATH=/app/node_modules/.bin:$PATH
 
-#   替换前端中的地址
-RUN sed -i 's#\${baseUrl}##g' /app/src/views/AccountManagement.vue
-RUN sed -i "s#\${import\.meta\.env\.VITE_API_BASE_URL || 'http:\/\/localhost:5409'}##g" /app/src/api/material.js
-RUN sed -i 's#localhost:5409##g' /app/.env.production
-
+# 前端地址：.env.production 里 VITE_API_BASE_URL 留空即走同源相对路径。
+# 这里不再用 sed 改源码——原先三条 sed 依赖源码里的精确字符串，改动一个字符
+# 就会静默失效，构建出来的前端仍然打向 http://localhost:5409。
 RUN npm run build
 
 
@@ -45,7 +43,10 @@ COPY requirements.txt requirements.txt
 
 RUN pip install -r requirements.txt
 
-RUN playwright install chromium-headless-shell
+# 两套驱动都要装：myUtils/ 与 baijiahao/tk 上传器用 playwright，
+# 抖音/快手/视频号/小红书/YouTube 五个上传器用 patchright（反检测分支）。
+# patchright 需要完整 chromium，headless-shell 不适用。
+RUN playwright install chromium && patchright install chromium
 
 COPY . .
 
@@ -54,6 +55,10 @@ COPY --from=builder /app/dist/assets /app/assets
 COPY --from=builder /app/dist/vite.svg /app/assets
 
 RUN cp conf.example.py conf.py
+
+# 容器内必须绑 0.0.0.0（暴露范围由 docker run -p 控制）。
+# 后端在非回环地址下会强制要求令牌，运行时用 -e SAU_API_TOKEN=<令牌> 传入。
+ENV SAU_HOST=0.0.0.0
 
 RUN mkdir -p /app/videoFile
 RUN mkdir -p /app/cookiesFile

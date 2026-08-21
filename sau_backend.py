@@ -22,9 +22,10 @@ app = Flask(__name__)
 # 这些配置项是后加的，老用户的 conf.py 里没有，用 getattr 取默认值以保持兼容。
 import conf as _conf
 
-SERVER_HOST = getattr(_conf, "SERVER_HOST", "127.0.0.1")
-SERVER_PORT = int(getattr(_conf, "SERVER_PORT", 5409))
-API_TOKEN = (getattr(_conf, "API_TOKEN", "") or "").strip()
+# 环境变量优先于 conf.py，方便容器里注入而不必改配置文件。
+SERVER_HOST = os.environ.get("SAU_HOST") or getattr(_conf, "SERVER_HOST", "127.0.0.1")
+SERVER_PORT = int(os.environ.get("SAU_PORT") or getattr(_conf, "SERVER_PORT", 5409))
+API_TOKEN = (os.environ.get("SAU_API_TOKEN") or getattr(_conf, "API_TOKEN", "") or "").strip()
 CORS_ORIGINS = getattr(_conf, "CORS_ORIGINS", [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
@@ -864,7 +865,8 @@ if __name__ == '__main__':
             "把你所有平台的登录 cookie 下载走。\n\n"
             "请在 conf.py 里设置：\n"
             '    API_TOKEN = "<令牌>"   # python -c "import secrets; print(secrets.token_urlsafe(32))"\n'
-            "或把 SERVER_HOST 改回 \"127.0.0.1\"。\n".format(SERVER_HOST)
+            "或通过环境变量传入：SAU_API_TOKEN=<令牌>（Docker: docker run -e SAU_API_TOKEN=...）\n"
+            "也可以把 SERVER_HOST 改回 \"127.0.0.1\"。\n".format(SERVER_HOST)
         )
 
     if not API_TOKEN:

@@ -1,10 +1,10 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
-import { getApiToken } from '@/utils/token'
+import { API_BASE_URL, getApiToken } from '@/utils/api'
 
 // 创建axios实例
 const request = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5409',
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json'
   }

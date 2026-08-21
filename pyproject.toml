@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.10,<3.13"
 dependencies = [
   "loguru==0.7.3",
-  "opencv-python>=4.13.0.92",
+  "opencv-python-headless>=4.13.0.92",
   "patchright==1.58.2",
   "qrcode==8.2",
   "requests==2.32.3",
@@ -30,7 +30,10 @@ web = [
 package = true
 
 [tool.setuptools]
-py-modules = ["cli_main", "conf", "sau_cli"]
+# 注意：conf.py 不在版本库里（.gitignore），打包前必须先
+# `cp conf.example.py conf.py`，否则构建出来的 wheel 缺少 conf 模块，
+# 装完执行 `sau` 会直接 ModuleNotFoundError: No module named 'conf'。
+py-modules = ["conf", "sau_cli"]
 include-package-data = true
 
 [tool.setuptools.packages.find]
