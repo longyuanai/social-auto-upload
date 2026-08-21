@@ -2,10 +2,28 @@
 python 版本：3.10
 1. 安装依赖
     pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
-2. 删除 db 目录下 database.db（如果没有直接运行createTable.py即可），运行 createTable.py 重新建库，避免出现脏数据
-3. 修改 conf.py最下方 LOCAL_CHROME_PATH 为本地 chrome 浏览器地址
-4. 运行根目录的 sau_backend.py
-5. type字段（平台标识） 1 小红书 2 视频号 3 抖音 4 快手
+2. 安装浏览器驱动（两套都要，主力上传器用的是 patchright）
+    playwright install chromium
+    patchright install chromium
+3. cp conf.example.py conf.py（conf.py 不在版本库里，缺了任何模块都 import 不起来）
+4. 建库：python db/createTable.py（在哪个目录执行都可以，脚本会相对自身定位到 db/database.db）
+   想清掉脏数据就先删除 db/database.db 再执行
+5. 修改 conf.py 中 LOCAL_CHROME_PATH 为本地 chrome 浏览器地址
+6. 运行根目录的 sau_backend.py
+7. type字段（平台标识） 1 小红书 2 视频号 3 抖音 4 快手
+
+## 访问控制
+后端没有用户体系，任何能访问它的人都可以通过 /getAccounts + /downloadCookie
+把所有平台的登录 cookie 下载走。因此：
+
+- 默认只监听 127.0.0.1，跨域来源限于 conf.CORS_ORIGINS 白名单
+- 要对外提供服务，必须设置访问令牌，否则启动会被直接拒绝：
+    python -c "import secrets; print(secrets.token_urlsafe(32))"
+  写进 conf.py 的 API_TOKEN，或用环境变量 SAU_API_TOKEN 传入
+  （SAU_HOST / SAU_PORT 同理；Docker 镜像已设 SAU_HOST=0.0.0.0，
+   所以 docker run 需要 -e SAU_API_TOKEN=...）
+- 请求带 Authorization: Bearer <令牌>；EventSource、<img src> 这类
+  带不了请求头的场景用 ?token=<令牌>
 ## 接口说明
 1. /upload post
     上传接口，上传成功会返回文件的唯一id，后期靠这个发布视频
@@ -23,6 +41,9 @@ python 版本：3.10
     daily_times    每天发布视频的时间，整形列表，与上面列表长度保持一致
     start_days     开始天数，0 代表明天开始定时发布 1 代表明天的明天
     以上三个字段是我的理解，不知道对不对，也不知道原作者为什么要这么设置
+5. /deleteFile、/deleteAccount 均为 POST，id 走 JSON body
+   （原先是 GET，会被第三方页面用一个 <img src> 触发删除）
+6. /download/<filename> 下载素材，/getFile?filename= 预览素材
 ## 数据库说明
 见当前目录下 db目录，py文件是创建脚本，db文件是sqlite数据库
 ## 文件说明

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  backend:
+    name: 后端测试 (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # pyproject 里声明的是 >=3.10,<3.13，两端各测一个
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      # 直接装 requirements.txt 是刻意的：这份文件曾经漏声明 patchright、
+      # cv2、segno，装完就 ImportError，而没有 CI 没人发现。
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      # 不显式 cp conf.example.py conf.py：conftest.py 会自动处理，
+      # 这一步同时验证了"克隆下来就能跑测试"。
+      - name: 运行测试
+        run: python -m pytest tests/ -v
+
+  package:
+    name: 打包检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 构建 wheel
+        run: |
+          python -m pip install --upgrade pip build
+          cp conf.example.py conf.py
+          python -m build --wheel
+
+  frontend:
+    name: 前端构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # 仓库不跟踪 package-lock.json（见 .gitignore），所以用 install 而非 ci
+      - name: 安装依赖
+        working-directory: sau_frontend
+        run: npm install --no-audit --no-fund
+
+      - name: 构建
+        working-directory: sau_frontend
+        run: npm run build

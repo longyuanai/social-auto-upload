@@ -1,4 +1,5 @@
 import { http } from '@/utils/request'
+import { API_BASE_URL, withToken } from '@/utils/api'
 
 // 素材管理API
 export const materialApi = {
@@ -13,18 +14,18 @@ export const materialApi = {
     return http.upload('/uploadSave', formData, onUploadProgress)
   },
   
-  // 删除素材
+  // 删除素材（POST：GET 可被 <img src> 触发，构成 CSRF）
   deleteMaterial: (id) => {
-    return http.get(`/deleteFile?id=${id}`)
+    return http.post('/deleteFile', { id })
   },
-  
-  // 下载素材
+
+  // 下载素材（<a href> 带不了请求头，令牌走查询串）
   downloadMaterial: (filePath) => {
-    return `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5409'}/download/${filePath}`
+    return withToken(`${API_BASE_URL}/download/${encodeURIComponent(filePath)}`)
   },
-  
-  // 获取素材预览URL
+
+  // 获取素材预览URL（<img src> 同理）
   getMaterialPreviewUrl: (filename) => {
-    return `${import.meta.env.VITE_API_BASE_URL || 'http://localhost:5409'}/getFile?filename=${filename}`
+    return withToken(`${API_BASE_URL}/getFile?filename=${encodeURIComponent(filename)}`)
   }
 }

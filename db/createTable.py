@@ -1,9 +1,11 @@
 import sqlite3
-import json
-import os
+from pathlib import Path
 
-# 数据库文件路径（如果不存在会自动创建）
-db_file = './database.db'
+# 数据库文件路径（如果不存在会自动创建）。
+# 必须相对脚本自身定位：原先写死 './database.db'，按文档在项目根目录执行
+# `python db/createTable.py` 会把库建到根目录，而后端读的是 db/database.db，
+# 结果一启动就报 no such table。
+db_file = str(Path(__file__).parent / "database.db")
 
 # 如果数据库已存在，则删除旧的表（可选）
 # if os.path.exists(db_file):
@@ -37,6 +39,6 @@ cursor.execute('''CREATE TABLE IF NOT EXISTS file_records (
 
 # 提交更改
 conn.commit()
-print("✅ 表创建成功")
+print(f"✅ 表创建成功: {db_file}")
 # 关闭连接
 conn.close()
